@@ -23,7 +23,7 @@ interface Props {
 // A dark vector style on OpenFreeMap's free OpenMapTiles planet; Esri's dark raster
 // canvas is the fallback if those tiles can't load.
 const OFM = "https://tiles.openfreemap.org";
-const C = { space: "#04060b", ocean: "#0a1322", land: "#16213a", border: "#2f3e5f", label: "#8391ad", city: "#b3bdd0", glow: "#2b5fb3" };
+export const C = { space: "#04060b", ocean: "#0a1322", land: "#16213a", border: "#2f3e5f", label: "#8391ad", city: "#b3bdd0", glow: "#2b5fb3" };
 
 // Globe atmosphere: a blue rim when zoomed out, fading away as you zoom in.
 const sky: StyleSpecification["sky"] = {
@@ -48,7 +48,7 @@ const baseLayers: StyleSpecification["layers"] = [
   { id: "land-borders", type: "line", source: "borders", maxzoom: 3.5, paint: { "line-color": C.border, "line-width": 0.6 } },
 ];
 
-const vectorStyle: StyleSpecification = {
+export const vectorStyle: StyleSpecification = {
   version: 8,
   sky,
   glyphs: `${OFM}/fonts/{fontstack}/{range}.pbf`,
@@ -88,7 +88,7 @@ const vectorStyle: StyleSpecification = {
 };
 
 // Used if OpenFreeMap is unreachable: built-in outlines only (still a full globe).
-const offlineStyle: StyleSpecification = { version: 8, sky, glyphs: `${OFM}/fonts/{fontstack}/{range}.pbf`, sources: baseSources, layers: baseLayers };
+export const offlineStyle: StyleSpecification = { version: 8, sky, glyphs: `${OFM}/fonts/{fontstack}/{range}.pbf`, sources: baseSources, layers: baseLayers };
 
 // ---------- data → GeoJSON ----------
 function linePoints(t: Trip): [number, number][] {
@@ -277,7 +277,7 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", 
  * its radius in km. Unlike a plain average, a cluster of European stops doesn't
  * drag the centre away from a lone trip to Mexico. (Bădoiu–Clarkson iteration.)
  */
-function sphericalCenter(pts: [number, number][]): { center: [number, number]; radiusKm: number } {
+export function sphericalCenter(pts: [number, number][]): { center: [number, number]; radiusKm: number } {
   const vec = ([lon, lat]: [number, number]) => {
     const φ = (lat * Math.PI) / 180, λ = (lon * Math.PI) / 180;
     return [Math.cos(φ) * Math.cos(λ), Math.cos(φ) * Math.sin(λ), Math.sin(φ)];

@@ -8,6 +8,10 @@ and ferries, and it counts **how many days and nights you spent in every country
   works even if the online map tiles can't load.
 - ➕ **Add trips by hand.** Airport search runs on a built-in IATA database (~7,900 airports).
   Train, drive, bus and ferry stops are searched on OpenStreetMap.
+- 🎬 **Replay** (like mult.dev): tap **▶ Replay** on the map and your trips play in order. A plane, car or
+  train travels each route while the camera follows it, with the date and running totals (km, countries,
+  cities) on screen. It ends with a summary. **🎥 Save video** records it as an MP4 (WebM on some browsers)
+  you can share or save to Photos. It uses the year you have selected.
 - 📅 **Days per country and city**, filterable by year. **Where you slept** is a share bar of nights per
   country (nights abroad up top). **Day by day** is a year calendar with every night coloured by its country;
   tap a day to see where you were. You also get a list of stays and a Schengen 90/180 counter.

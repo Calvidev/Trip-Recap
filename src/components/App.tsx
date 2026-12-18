@@ -15,6 +15,7 @@ import { flagEmoji } from "@/lib/geo";
 import type { Checkin, Trip, TripGroup } from "@/lib/types";
 
 const MapView = dynamic(() => import("./MapView"), { ssr: false, loading: () => <div className="h-full w-full bg-bg" /> });
+const TripReplay = dynamic(() => import("./TripReplay"), { ssr: false });
 
 type Tab = "trips" | "places" | "stats" | "settings";
 const TABS: { id: Tab; label: string; icon: string }[] = [
@@ -60,6 +61,7 @@ export default function App() {
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(null), 2600);
   }, []);
+  const [replay, setReplay] = useState<Trip[] | null>(null); // frozen when opened, so a background refresh doesn't restart it
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
 
@@ -168,6 +170,15 @@ export default function App() {
           onSelect={open}
           bottomInset={desktop ? 0 : viewing && !editing ? Math.round(vh * 0.72) : Math.min(sheetH, heights.half)}
         />
+        {visibleTrips.some((t) => t.departDate <= today) && (
+          <button
+            onClick={() => { closeSheets(); setReplay(visibleTrips.filter((t) => t.departDate <= today)); }}
+            className="absolute right-3 z-10 rounded-full border border-line bg-panel/80 px-3 py-1.5 text-xs font-medium text-fg backdrop-blur"
+            style={{ top: "calc(max(env(safe-area-inset-top), 12px) + 84px)" }}
+          >
+            ▶ Replay
+          </button>
+        )}
       </div>
 
       {/* Year filter over the map */}
@@ -269,6 +280,10 @@ export default function App() {
             />
           </div>
         </div>
+      )}
+
+      {replay && (
+        <TripReplay trips={replay} title={year === "all" ? "All time" : String(year)} onClose={() => setReplay(null)} />
       )}
 
       {/* Toast */}

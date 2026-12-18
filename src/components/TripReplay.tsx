@@ -2,6 +2,7 @@
 import * as maplibregl from "maplibre-gl";
 import type { GeoJSONSource } from "maplibre-gl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrayBufferTarget, Muxer } from "mp4-muxer";
 import { C, offlineStyle, sphericalCenter, vectorStyle } from "./MapView";
 import { cityLabel } from "./PlacesPanel";
 import { MODE_META, fmtDate } from "@/lib/format";
@@ -166,6 +167,27 @@ function drawHud(ctx: CanvasRenderingContext2D, h: Hud, title: string, W: number
   ctx.restore();
 }
 
+/** One video frame: the map (on the dark background the transparent globe edge needs) plus the HUD. */
+function drawFrame(ctx: CanvasRenderingContext2D, src: HTMLCanvasElement, h: Hud, title: string) {
+  const { width: W, height: H } = ctx.canvas;
+  ctx.fillStyle = C.space;
+  ctx.fillRect(0, 0, W, H);
+  ctx.drawImage(src, 0, 0, W, H);
+  drawHud(ctx, h, title, W, H);
+}
+
+/** An H.264 profile this browser can encode with WebCodecs, if any (Safari 16.4+, Chrome 94+). */
+async function pickCodec(): Promise<string | null> {
+  if (typeof VideoEncoder === "undefined") return null;
+  for (const codec of ["avc1.640033", "avc1.640028", "avc1.4d0033", "avc1.42003e"]) {
+    try {
+      const r = await VideoEncoder.isConfigSupported({ codec, width: 1080, height: 1920, bitrate: 10_000_000, framerate: 30 });
+      if (r.supported) return codec;
+    } catch { /* try the next one */ }
+  }
+  return null;
+}
+
 function pickMime(): string | undefined {
   if (typeof MediaRecorder === "undefined") return undefined;
   return ["video/mp4;codecs=avc1.42E01E", "video/mp4", "video/webm;codecs=vp9", "video/webm"].find((m) => MediaRecorder.isTypeSupported(m));
@@ -179,9 +201,9 @@ export default function TripReplay({ trips, title, onClose }: Props) {
   const [playing, setPlaying] = useState(true);
   const [speed, setSpeed] = useState(1);
   const [hud, setHud] = useState<Hud>(() => hudAt(tl, 0));
-  const [rec, setRec] = useState<"idle" | "recording" | "ready">("idle");
+  const [rec, setRec] = useState<"idle" | "recording" | "exporting" | "ready">("idle");
   const [video, setVideo] = useState<{ url: string; file: File } | null>(null);
-  const canRecord = useMemo(() => !!pickMime(), []);
+  const canRecord = useMemo(() => typeof VideoEncoder !== "undefined" || !!pickMime(), []);
 
   // Mutable animation state, read inside requestAnimationFrame.
   const clock = useRef({ ms: 0, last: 0, playing: true, speed: 1 });
@@ -191,6 +213,10 @@ export default function TripReplay({ trips, title, onClose }: Props) {
   const shown = useRef(-2); // last leg index whose "done" layers were drawn
   const recorder = useRef<{ mr: MediaRecorder; canvas: HTMLCanvasElement; chunks: Blob[] } | null>(null);
   const hudRef = useRef(hud);
+  // Advances the scene to `ms` (camera smoothed over `dt`); set by the animation effect.
+  const step = useRef<((ms: number, dt: number) => Hud) | null>(null);
+  const exporting = useRef<{ cancelled: boolean } | null>(null);
+  const [exportPct, setExportPct] = useState(0);
 
   useEffect(() => {
     if (!el.current) return;
@@ -239,13 +265,9 @@ export default function TripReplay({ trips, title, onClose }: Props) {
     const allPts = tl.legs.flatMap((l) => [[l.trip.origin.lon, l.trip.origin.lat], [l.trip.dest.lon, l.trip.dest.lat]] as [number, number][]);
     const overview = sphericalCenter(allPts);
 
-    const frame = (now: number) => {
-      const c = clock.current;
-      const dt = c.last ? Math.min(100, now - c.last) : 16;
-      c.last = now;
-      if (c.playing) c.ms = Math.min(tl.total, c.ms + dt * c.speed);
-      const s = stateAt(tl, c.ms);
-      const h = hudAt(tl, c.ms);
+    step.current = (ms: number, dt: number) => {
+      const s = stateAt(tl, ms);
+      const h = hudAt(tl, ms);
 
       // Finished legs and the cities reached so far: only redrawn when a leg completes.
       const doneUpTo = s.f >= 1 ? s.index : s.index - 1;
@@ -306,6 +328,20 @@ export default function TripReplay({ trips, title, onClose }: Props) {
       cm.zoom += (zoom - cm.zoom) * k * 0.7;
       cam.current = cm;
       map.jumpTo({ center: [cm.lon, cm.lat], zoom: cm.zoom, padding: { top: 120, bottom: 110, left: 0, right: 0 } });
+      return h;
+    };
+
+    const frame = (now: number) => {
+      const c = clock.current;
+      const dt = c.last ? Math.min(100, now - c.last) : 16;
+      c.last = now;
+      if (exporting.current) {
+        // The export drives the scene frame by frame; just keep the loop alive.
+        raf = requestAnimationFrame(frame);
+        return;
+      }
+      if (c.playing) c.ms = Math.min(tl.total, c.ms + dt * c.speed);
+      const h = step.current!(c.ms, dt);
 
       if (now - lastHud > 90 || h.done !== hudRef.current.done) {
         lastHud = now;
@@ -316,12 +352,8 @@ export default function TripReplay({ trips, title, onClose }: Props) {
       // Recording: copy the map frame plus the HUD into the video canvas.
       const r = recorder.current;
       if (r) {
-        const src = map.getCanvas();
         const ctx = r.canvas.getContext("2d")!;
-        ctx.fillStyle = C.space; // the globe's surroundings are transparent: clear the last frame first
-        ctx.fillRect(0, 0, r.canvas.width, r.canvas.height);
-        ctx.drawImage(src, 0, 0, r.canvas.width, r.canvas.height);
-        drawHud(ctx, h, title, r.canvas.width, r.canvas.height);
+        drawFrame(ctx, map.getCanvas(), h, title);
         if (c.ms >= tl.total && r.mr.state === "recording") r.mr.stop();
       }
       raf = requestAnimationFrame(frame);
@@ -329,6 +361,79 @@ export default function TripReplay({ trips, title, onClose }: Props) {
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
   }, [ready, tl, title]);
+
+  /**
+   * Renders the replay frame by frame at exactly 30 fps and encodes it to MP4 with
+   * WebCodecs. Slower than real time on a phone, but the video is always smooth,
+   * unlike recording the screen live (Safari drops most frames doing that).
+   */
+  async function exportVideo() {
+    const map = mapRef.current;
+    const codec = await pickCodec();
+    if (!map || !codec || !step.current) return startRecording(); // older browsers: live recording
+    const fps = 30;
+    const src = map.getCanvas();
+    const scale = Math.min(1, 1920 / Math.max(src.width, src.height));
+    const width = Math.floor((src.width * scale) / 2) * 2, height = Math.floor((src.height * scale) / 2) * 2;
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d")!;
+    const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: "avc", width, height, frameRate: fps }, fastStart: "in-memory" });
+    let failed: unknown = null;
+    const encoder = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: (e) => (failed = e) });
+    encoder.configure({ codec, width, height, bitrate: 10_000_000, framerate: fps });
+
+    const job = { cancelled: false };
+    exporting.current = job;
+    setRec("exporting");
+    setExportPct(0);
+    setPlaying(false);
+    cam.current = null;
+    shown.current = -2;
+    const perFrame = (1000 / fps) * speed; // replay ms covered by one video frame
+    const frames = Math.ceil(tl.total / perFrame);
+    try {
+      for (let i = 0; i <= frames && !job.cancelled && !failed; i++) {
+        const ms = Math.min(tl.total, i * perFrame);
+        const h = step.current(ms, perFrame);
+        // Wait until the map has drawn this frame (new line data and tiles included).
+        map.triggerRepaint();
+        await new Promise<void>((done) => {
+          const t = setTimeout(done, 300);
+          map.once("idle", () => { clearTimeout(t); done(); });
+        });
+        drawFrame(ctx, src, h, title);
+        const frame = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
+        encoder.encode(frame, { keyFrame: i % (fps * 2) === 0 });
+        frame.close();
+        while (encoder.encodeQueueSize > 4) await new Promise((r) => setTimeout(r, 5));
+        if (i % 10 === 0) {
+          setExportPct(i / frames);
+          setHud(h);
+        }
+      }
+      if (job.cancelled || failed) {
+        encoder.close();
+        if (failed) console.error(failed);
+        setRec("idle");
+        return;
+      }
+      await encoder.flush();
+      muxer.finalize();
+      const blob = new Blob([muxer.target.buffer], { type: "video/mp4" });
+      const file = new File([blob], `trip-recap-${title.toLowerCase().replace(/\s+/g, "-")}.mp4`, { type: "video/mp4" });
+      setVideo((v) => {
+        if (v) URL.revokeObjectURL(v.url);
+        return { url: URL.createObjectURL(blob), file };
+      });
+      clock.current.ms = tl.total;
+      setHud(hudAt(tl, tl.total));
+      setRec("ready");
+    } finally {
+      exporting.current = null;
+    }
+  }
 
   function startRecording() {
     const map = mapRef.current;
@@ -361,6 +466,7 @@ export default function TripReplay({ trips, title, onClose }: Props) {
   }
 
   function cancelRecording() {
+    if (exporting.current) exporting.current.cancelled = true;
     const r = recorder.current;
     recorder.current = null;
     if (r && r.mr.state === "recording") {
@@ -387,7 +493,7 @@ export default function TripReplay({ trips, title, onClose }: Props) {
   useEffect(() => () => { recorder.current?.mr.stop(); }, []);
   useEffect(() => () => { if (video) URL.revokeObjectURL(video.url); }, [video]);
 
-  const recording = rec === "recording";
+  const recording = rec === "recording" || rec === "exporting";
 
   return (
     <div className="fixed inset-0 z-[70] bg-[#04060b] text-fg">
@@ -422,7 +528,7 @@ export default function TripReplay({ trips, title, onClose }: Props) {
         {recording ? (
           <div className="mt-4 flex items-center gap-3">
             <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500" />
-            <span className="flex-1 text-sm">Recording video… keep this screen open</span>
+            <span className="flex-1 text-sm">{rec === "exporting" ? `Making video… ${Math.round(exportPct * 100)}%` : "Recording video…"} keep this screen open</span>
             <button onClick={cancelRecording} className="chip">Cancel</button>
           </div>
         ) : (
@@ -439,7 +545,7 @@ export default function TripReplay({ trips, title, onClose }: Props) {
             ))}
             <div className="flex-1" />
             {canRecord && (
-              <button onClick={startRecording} className="flex h-10 shrink-0 items-center whitespace-nowrap gap-1.5 rounded-full bg-accent px-4 text-sm font-semibold text-white">🎥 Save video</button>
+              <button onClick={exportVideo} className="flex h-10 shrink-0 items-center whitespace-nowrap gap-1.5 rounded-full bg-accent px-4 text-sm font-semibold text-white">🎥 Save video</button>
             )}
           </div>
         )}

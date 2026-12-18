@@ -10,7 +10,7 @@ and ferries, and it counts **how many days and nights you spent in every country
   Train, drive, bus and ferry stops are searched on OpenStreetMap.
 - 🎬 **Replay** (like mult.dev): tap **▶ Replay** on the map and your trips play in order. A plane, car or
   train travels each route while the camera follows it, with the date and running totals (km, countries,
-  cities) on screen. It ends with a summary. **🎥 Save video** records it as an MP4 (WebM on some browsers)
+  cities) on screen. It ends with a summary. **🎥 Save video** renders it frame by frame into a smooth 30 fps MP4
   you can share or save to Photos. It uses the year you have selected.
 - 📅 **Days per country and city**, filterable by year. **Where you slept** is a share bar of nights per
   country (nights abroad up top). **Day by day** is a year calendar with every night coloured by its country;
